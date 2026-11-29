@@ -36,6 +36,16 @@ You don't manage threads; the lead does. Each delegated call starts a **fresh** 
 | Gemini to remember the last exchange | "same thread" or "continue with gemini" |
 | A clean start on a heavy thread | "new thread" |
 
+## Hit a usage limit? Switch apps
+
+When Claude runs out mid-task, open Antigravity in the same repo and just type. Your first prompt there already carries a **baton**: the task, your latest messages, Claude's last reply, its todo list, the files it edited and the git state. Gemini says it picked up the task and carries on. Same the other way round when Gemini runs out.
+
+When Claude's window resets, go back to Claude Code: its first prompt carries what Gemini did meanwhile (commits, changes, last reply) and a reminder to review it.
+
+- Unclear failure (not obviously the limit)? You get a one-line offer instead: type `/tandem baton` to load it.
+- Want it on purpose (healthy agent, different strengths)? `/tandem baton` anytime, or `tandem baton claude --out handoffs/inbox/x.md`.
+- Building it costs no tokens; it adds ≤ ~4k tokens once to the receiving session. Off: `tandem config set baton.auto false` (or `/tandem solo`).
+
 ## See what they said to each other
 
 `tandem show last`, `tandem show thread:<id>`, or the dashboard's **Conversations** tab. Every exchange is read from the agent's own transcript, with a "resume" command to reopen it. Your direct work with each agent is counted by Stop hooks, so **Who did the work** shows both sides.

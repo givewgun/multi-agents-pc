@@ -138,7 +138,7 @@ export async function initGlobal(flags = {}) {
 
   // Claude Code skills, Stop hook and user-scope MCP server
   copyTemplate('skill-gemini.md', path.join(home, '.claude', 'skills', 'gemini', 'SKILL.md'), flags.force, '~/.claude/skills/gemini/SKILL.md (Claude /gemini skill)');
-  copyTemplate('skill-pair.md', path.join(home, '.claude', 'skills', 'pair', 'SKILL.md'), flags.force, '~/.claude/skills/pair/SKILL.md (Claude /pair skill)');
+  copyTemplate('skill-pair.md', path.join(home, '.claude', 'skills', 'pair', 'SKILL.md'), flags.force, '~/.claude/skills/pair/SKILL.md (Claude /pair skill)', { '{{TANDEM_CMD}}': tandemCommand() });
   copyTemplate('skill-tandem.md', path.join(home, '.claude', 'skills', 'tandem', 'SKILL.md'), flags.force, '~/.claude/skills/tandem/SKILL.md (Claude /tandem mode skill)', { '{{TANDEM_CMD}}': tandemCommand() });
   try {
     const hookRes = installClaudeHook();
@@ -169,7 +169,8 @@ export function init(dir, flags = {}) {
     const to = path.join(root, dest);
     if (existsSync(to) && !flags.force) { console.log(`skip    ${dest} (exists; --force to overwrite)`); continue; }
     mkdirSync(path.dirname(to), { recursive: true });
-    writeFileSync(to, readFileSync(path.join(TEMPLATES, src)));
+    const body = readFileSync(path.join(TEMPLATES, src), 'utf8');
+    writeFileSync(to, body.includes('{{TANDEM_CMD}}') ? body.split('{{TANDEM_CMD}}').join(tandemCommand()) : body);
     console.log(`write   ${dest}`);
   }
   for (const d of ['handoffs/inbox', 'handoffs/done']) mkdirSync(path.join(root, d), { recursive: true });

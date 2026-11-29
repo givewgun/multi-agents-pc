@@ -7,8 +7,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.6.0] - 2026-11-29
+
+**Upgrading:** `npm i -g tandem-agents@latest`. The baton rides the per-prompt hooks that 0.4.0 installed, so a global install needs nothing else. Run `tandem init --global --force` once to get the updated `/tandem` and `/pair` skills (it overwrites tandem's own skill files). Checkout installs: restart Claude Code and Antigravity.
+
+### Added
+- **Baton pass** ([ADR 0016](docs/adr/0016-baton-pass.md)). When Claude or Gemini hits its usage limit mid-task, the first prompt you send in the other app already carries a handoff: task, latest messages, last reply, todo list, edited files and git state, built by tandem from the capped agent's own transcript (0 tokens, ≤ 16k chars, injected once). When the original agent's window resets, its next prompt carries a review note: the partner's commits, changes since the handoff and last reply.
+  - A clear limit error → full baton. An unclear failure → a one-line offer to run `tandem baton`. Nothing otherwise, and nothing older than 30 min or from another repo.
+  - Copied text is fenced as untrusted data, so a transcript can't inject instructions.
+  - `tandem baton [claude|gemini] [--out file] [--dry-run] [--json]` builds one by hand; `/tandem baton` in either app runs it. The `/pair` skills' handoff-lead uses it too.
+  - Config: `baton.auto` (off: `tandem config set baton.auto false`), `baton.maxChars`, `baton.windowMin`. `tandem mode solo` also turns it off.
+- The Antigravity Stop hook records how each turn ended (`terminationReason`, `error`), so Gemini's limit errors are visible to tandem.
+
 ### Docs
-- `docs/DAILY.md`: "Follow-ups and memory (threads)" — what fresh-by-default means day to day and what to say to keep or drop a thread.
+- `docs/DAILY.md`: "Follow-ups and memory (threads)" — what fresh-by-default means day to day and what to say to keep or drop a thread; "Hit a usage limit? Switch apps" for the baton.
 
 ## [0.5.0] - 2026-11-26
 

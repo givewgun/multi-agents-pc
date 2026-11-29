@@ -47,6 +47,7 @@ flowchart LR
 - **Either agent can lead — and never self-reviews.** Talk to Claude in Claude Code or Gemini in Antigravity; the same team rules apply. Plan critiques, code reviews, and second opinions always go to the *other* model family with a fresh context, catching blind spots the author misses.
 - **Complementary strengths, zero-token routing.** `tandem route "task"` matches work to each agent's strengths (Google Search grounding, huge cheap context, UI/browser on Gemini; deep reasoning and surgical critique on Claude) without spending tokens. User pins (`tandem pin`) always win.
 - **Uninterrupted flow with plan-aware budgets.** Reads real 5-hour and weekly usage from both plans (`agy /usage` is free; Claude reports `rate_limit_event` on every call). When one plan nears your cap, tandem automatically steers work to the other instead of stopping your session cold.
+- **Baton pass: your session survives the cap.** When Claude hits its 5-hour limit mid-task, open Antigravity and just type: the first prompt already carries the task, your latest messages, Claude's last reply, todos, edited files and git state. When Claude's window resets, it gets a note to review what Gemini did meanwhile. Built by tandem from the transcript and git (0 tokens), both directions, no command ([ADR 0016](docs/adr/0016-baton-pass.md)).
 - **Ledger, Stop hooks & native transcripts.** Logs both delegated and direct interactive work, estimates Claude usage offloaded, and lets you inspect or resume any exchange (`tandem show`) without copying prompts.
 - **Local dashboard.** Single-file web UI on `127.0.0.1` showing who did the work, call flow between agents, budget meters, per-model stats, and full conversations.
 - **Benchmark-backed.** `tandem bench` grades models on real coding tasks so routing rules rest on data, not vibes.
@@ -105,6 +106,7 @@ Delegation is **opt-in**: each agent works alone until you ask. Inside **Claude 
 | `tandem mode [ask\|free\|solo] [--for 5h]` | Delegation mode for both apps: `ask` only when you ask (default), `free` every prompt counts as "use tandem freely" (per-prompt hooks), `solo` blocks every call between agents. `/tandem <mode>` inside either app. `tandem solo on\|off` is shorthand |
 | `tandem run "task"` | Route, call, and fall back to the other agent on error/quota (`--thread <id>`, `--lead a`, `--category <c>`) |
 | `tandem review [--agent gemini\|claude\|both] [--staged] [--base main]` | Reviews `git diff` (sent in the prompt, so no shell permissions needed) |
+| `tandem baton [claude\|gemini]` | Hand over an agent's latest session in this repo (task, last reply, files, git state); automatic when that agent hits its limit. `--out f`, `--dry-run`, `--json`. `/tandem baton` inside either app |
 | `tandem show [last\|<id>\|thread:<id>]` | Read an exchange from the agent's own transcript, plus the resume command (`claude --resume`, `agy --conversation`) |
 | `tandem prefer [claude\|gemini <model>]` | View or set your default model per agent |
 | `tandem pin [<category> <agent:model> \| <category> --clear]` | Pin a category to a specific model, e.g. `tandem pin review claude:opus` (beats routing rules) |
