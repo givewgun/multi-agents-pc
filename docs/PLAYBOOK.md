@@ -48,7 +48,7 @@ Unsure? `tandem route "task"`. It spends no tokens.
 
 ## 3. Combo workflows
 
-- **A. Plan → Build → Review:** Claude writes the plan to `handoffs/inbox/`. Gemini builds it (`--edit`) and you commit. Then `tandem review --agent claude`.
+- **A. Plan → Build → Review:** Claude writes the plan to `handoffs/inbox/`. Gemini builds it (`--edit`) and you commit. Then `tandem review --agent claude`. With `partnerAccess full`, the partner can run the whole dev loop on an independent slice (implement, build/test, fix) and the lead verifies the diff.
 - **B. Scout → Strike:** Gemini maps the repo in under 400 words. Claude reads only the files that matter.
 - **C. Research → Decide:** Gemini (or Deep Research) gathers sources. Claude picks and plans.
 - **D. Dual review:** `tandem review --agent both`. Where the two disagree, look closely.

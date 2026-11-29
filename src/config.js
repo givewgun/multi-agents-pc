@@ -56,6 +56,9 @@ export const DEFAULT_CONFIG = {
   // Commands headless agents may run on --edit calls, e.g. "npm test;node --test". Opt-in: tests run
   // repo code the agent may have just written, so only grant this for repos you trust.
   allowCommands: [],
+  // Most a delegated --edit call may do (ADR 0017). read: never edit. edit: file edits + allowCommands.
+  // full: same as a lead in bypass mode: any file, any shell command, no prompts. Set by the user only.
+  partnerAccess: 'edit',
   // `tandem mode ask|free|solo [--for 5h]`. ask: delegate only when the user asks (default).
   // free: the user pre-approved delegation on every turn. solo: block every agent-to-agent call.
   // An expired `until` falls back to ask.
@@ -116,6 +119,40 @@ export function setConfigValue(key, raw) {
 
 export const MODES = ['ask', 'free', 'solo'];
 
+export const ACCESS_LEVELS = ['read', 'edit', 'full'];
+
+/**
+ * The user's partner-access cap now: {access, until}. `partnerAccess` is a level, or
+ * {value, until, then} from `tandem access <level> --for 3h`; once expired it falls back to
+ * `then` (the level before), else edit. Unknown → edit.
+ */
+export function accessState(cfg, now = Date.now()) {
+  const p = cfg?.partnerAccess;
+  const lvl = (v) => (ACCESS_LEVELS.includes(v) ? v : 'edit');
+  if (!isObj(p)) return { access: lvl(p), until: null };
+  const until = p.until ? Date.parse(p.until) : null;
+  const timed = until != null && !Number.isNaN(until);
+  if (timed && until <= now) return { access: lvl(p.then), until: null };
+  return { access: lvl(p.value), until: timed ? new Date(until).toISOString() : null };
+}
+
+/** What a delegated call may do: the caller asks (edit or not), the user's partnerAccess caps it. */
+export function accessFor(cfg, wantEdit, now = Date.now()) {
+  return wantEdit ? accessState(cfg, now).access : 'read';
+}
+
+/** One line on the partner's access for the lead's context, or null at the default (edit). */
+export function accessContext(cfg, lead, now = Date.now()) {
+  const { access, until } = accessState(cfg, now);
+  const partner = lead === 'gemini' ? 'Claude' : 'Gemini';
+  const u = until ? ` until ${until}` : '';
+  if (access === 'full') {
+    return `tandem partner access: full${u}. With edit=true ${partner} works like you (any file, any command, no prompts), so hand it whole slices (implement, run tests, fix, iterate) on files you are not editing, not just tests or review. Commit first and verify its diff.`;
+  }
+  if (access === 'read') return `tandem partner access: read${u}. ${partner} cannot edit, even with edit=true: give it read-only work (reading, research, review).`;
+  return null;
+}
+
 /** Delegation mode now: {mode, until}. Unknown or expired → ask. */
 export function modeState(cfg, now = Date.now()) {
   const m = cfg?.mode || {};
@@ -133,7 +170,7 @@ export function soloBlock(cfg, now = Date.now()) {
   return `solo mode is on${s.until ? ` until ${s.until}` : ''}: the user wants a single agent, so no calls to the other agent. Do the work yourself. (User: \`tandem mode ask\` to re-enable.)`;
 }
 
-/** Text injected into the lead's context on every user turn (per-prompt hooks), or null in ask mode. */
+/** Text injected into the lead's context on every user turn (per-prompt hooks); in ask mode only a non-default access note, else null. */
 export function modeContext(cfg, lead, now = Date.now()) {
   const s = modeState(cfg, now);
   const until = s.until ? ` until ${s.until}` : '';
@@ -141,10 +178,12 @@ export function modeContext(cfg, lead, now = Date.now()) {
   if (s.mode === 'free') {
     return `tandem mode: free${until}. The user pre-approved delegation for every task, as if they said "use tandem freely": ` +
       `decompose the task, classify each part, call route_task with your category, delegate to ${partner} where it is the better or cheaper fit, ` +
-      'verify the results, and tell the user what each agent did. Small or context-heavy work: just do it yourself.';
+      'verify the results, and tell the user what each agent did. Small or context-heavy work: just do it yourself.' +
+      (accessContext(cfg, lead, now) ? ` ${accessContext(cfg, lead, now)}` : '');
   }
   if (s.mode === 'solo') return `tandem mode: solo${until}. The user wants you alone: do not call ${partner}, even if a skill suggests it.`;
-  return null;
+  const a = accessContext(cfg, lead, now);
+  return a ? `${a} Delegate only when the user asks (tandem mode: ask).` : null;
 }
 
 export function resolveGeminiModel(m) { return m ? (GEMINI_ALIASES[m] || m) : null; }

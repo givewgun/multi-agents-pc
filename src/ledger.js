@@ -83,6 +83,8 @@ export function makeRecord(res, { from = 'user', category = null, tag = null, pr
     lead,
     transcriptPath: res.transcriptPath ?? transcriptPathFor(res.agent, res.sessionId, cwd),
     denied: res.denied,
+    // v0.7: what the partner was allowed to do (read | edit | full, ADR 0017).
+    access: res.access ?? null,
     error: res.error ? String(res.error).slice(0, 500) : null,
     // Plan usage right after the call (Claude only; Gemini's comes from `agy /usage`).
     plan: res.plan ? { fiveHour: res.plan.fiveHour?.used ?? null, weekly: res.plan.weekly?.used ?? null } : undefined,

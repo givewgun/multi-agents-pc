@@ -2,7 +2,7 @@ import http from 'node:http';
 import { readFileSync } from 'node:fs';
 import { spawn } from 'node:child_process';
 import { readRecords, summarize, planBudget } from '../ledger.js';
-import { loadConfig, modeState } from '../config.js';
+import { loadConfig, modeState, accessState } from '../config.js';
 import { getUsage } from '../usage.js';
 import { readTranscript } from '../transcripts.js';
 import { sweep } from '../hooks.js';
@@ -160,6 +160,7 @@ function createHandler(cfg) {
         const summary = summarize(shown, liveCfg, Date.now(), usage);
         summary.budget = planBudget(usage, liveCfg, all);
         summary.mode = modeState(liveCfg);
+        summary.access = accessState(liveCfg);
         sendJson(res, 200, summary);
         return;
       }

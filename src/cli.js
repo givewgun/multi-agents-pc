@@ -1,6 +1,6 @@
 import { readFileSync } from 'node:fs';
 import { execFileSync } from 'node:child_process';
-import { loadConfig, soloBlock, modeState, MODES, setConfigValue, configPath, readUserConfig, saveUserConfig, GEMINI_ALIASES, CLAUDE_ALIASES, resolveGeminiModel, resolveClaudeModel } from './config.js';
+import { loadConfig, soloBlock, modeState, MODES, ACCESS_LEVELS, accessState, setConfigValue, configPath, readUserConfig, saveUserConfig, GEMINI_ALIASES, CLAUDE_ALIASES, resolveGeminiModel, resolveClaudeModel } from './config.js';
 import { ask, findAgy, shellDeniedHint } from './agents.js';
 import { run as spawnRun } from './proc.js';
 import { makeRecord, appendRecord, readRecords, summarize, ledgerPath, planBudget } from './ledger.js';
@@ -77,7 +77,7 @@ function printResult(res, rec, flags) {
   }
   if (!res.ok) process.stderr.write(c.red(`✗ ${res.agent} ${res.status}: ${res.error || ''}\n`));
   const saved = res.agent === 'gemini' ? ` · saved≈${usd(rec.claudeEquivUsd)} vs ${loadConfig().savingsBaseline}` : ` · cost≈${usd(rec.costUsd)}`;
-  process.stderr.write(c.dim(`[${res.agent} ${res.model} · ${res.status} · ${ms(res.durationMs)} · ${tok(res.usage.total)} tok${saved} · session ${res.sessionId}]\n`));
+  process.stderr.write(c.dim(`[${res.agent} ${res.model} · ${res.status} ·${res.access && res.access !== 'read' ? ` access ${res.access} ·` : ''} ${ms(res.durationMs)} · ${tok(res.usage.total)} tok${saved} · session ${res.sessionId}]\n`));
 }
 
 function exitFor(res) { process.exitCode = res.ok ? 0 : res.status === 'denied' ? 3 : 1; }
@@ -120,16 +120,55 @@ function writeMode(value, flags) {
   // The mode is the user's switch: a partner tandem spawned must not flip it (e.g. end solo).
   if (process.env.TANDEM_MANAGED) throw new Error('tandem mode can only be changed by the user, not by a partner run');
   if (value === 'ask' && Object.hasOwn(flags, 'for')) throw new Error('--for only applies to free or solo (ask is the default and never expires)');
-  const hasFor = value !== 'ask' && Object.hasOwn(flags, 'for');
-  // A bad --for must fail loudly: falling back to "no end time" would leave the mode on indefinitely.
-  if (hasFor && !flags.for) throw new Error('--for needs a value, e.g. --for 3h');
-  const dur = hasFor ? parseDuration(flags.for) : null;
-  if (dur !== null && !(dur > 0 && dur < 366 * 86_400_000)) throw new Error(`--for needs a positive duration under a year, e.g. 3h (got "${flags.for}")`);
+  if (flags.access !== undefined && !ACCESS_LEVELS.includes(flags.access)) throw new Error(`--access must be one of ${ACCESS_LEVELS.join(', ')}`);
+  const until = value === 'ask' ? null : forUntil(flags);
   const user = readUserConfig();
   delete user.solo; // pre-release key
-  user.mode = { value, until: dur ? new Date(Date.now() + dur).toISOString() : null };
+  user.mode = { value, until };
+  saveUserConfig(user);
+  // `tandem mode free --access full --for 8h`: both end together.
+  return flags.access !== undefined ? writeAccess(flags.access, flags, until) : loadConfig();
+}
+
+/** --for → ISO end time, or null when absent. A bad value fails loudly: "no end time" would leave a switch on indefinitely. */
+function forUntil(flags) {
+  if (!Object.hasOwn(flags, 'for')) return null;
+  if (!flags.for) throw new Error('--for needs a value, e.g. --for 3h');
+  const dur = parseDuration(flags.for);
+  if (!(dur > 0 && dur < 366 * 86_400_000)) throw new Error(`--for needs a positive duration under a year, e.g. 3h (got "${flags.for}")`);
+  return new Date(Date.now() + dur).toISOString();
+}
+
+/** Partner access cap (ADR 0017). Timed levels remember the permanent one to return to. */
+function writeAccess(level, flags, until = forUntil(flags)) {
+  // The partner's own rights: a partner run must never raise (or reset) them.
+  if (process.env.TANDEM_MANAGED) throw new Error('tandem access can only be changed by the user, not by a partner run');
+  if (!ACCESS_LEVELS.includes(level)) throw new Error(`Usage: tandem access [${ACCESS_LEVELS.join('|')}] [--for 3h]`);
+  const user = readUserConfig();
+  const p = user.partnerAccess;
+  const permanent = p && typeof p === 'object' ? p.then : p;
+  user.partnerAccess = until ? { value: level, until, then: ACCESS_LEVELS.includes(permanent) ? permanent : 'edit' } : level;
   saveUserConfig(user);
   return loadConfig();
+}
+
+const ACCESS_TEXT = {
+  read: 'partner calls stay read-only, even with --edit / edit=true.',
+  edit: '--edit calls may edit files and run allowCommands (default).',
+  full: '--edit calls run the partner like the lead: any file, any command, no permission prompts. Commit before delegating.',
+};
+
+function accessLine(cfg) {
+  const a = accessState(cfg);
+  const color = a.access === 'full' ? c.yellow : c.green;
+  return `${color(`partner access ${a.access}`)}${a.until ? ` until ${a.until}` : ''}: ${ACCESS_TEXT[a.access]}`;
+}
+
+async function cmdAccess(rest, flags, cfg) {
+  const [arg] = rest;
+  if (arg !== undefined) cfg = writeAccess(arg, flags);
+  if (flags.json) return void process.stdout.write(JSON.stringify(accessState(cfg), null, 2) + '\n');
+  console.log(accessLine(cfg));
 }
 
 const MODE_TEXT = {
@@ -143,12 +182,13 @@ function printMode(cfg, flags) {
   if (flags.json) return void process.stdout.write(JSON.stringify(s, null, 2) + '\n');
   const color = s.mode === 'free' ? c.cyan : s.mode === 'solo' ? c.yellow : c.green;
   console.log(`${color(`mode ${s.mode}`)}${s.until ? ` until ${s.until}` : ''}: ${MODE_TEXT[s.mode]}`);
+  if (s.mode !== 'solo') console.log(accessLine(cfg));
 }
 
 async function cmdMode(rest, flags, cfg) {
   const [arg] = rest;
   if (arg !== undefined) {
-    if (!MODES.includes(arg)) throw new Error('Usage: tandem mode [ask|free|solo] [--for 5h]');
+    if (!MODES.includes(arg)) throw new Error('Usage: tandem mode [ask|free|solo] [--for 5h] [--access read|edit|full]');
     cfg = writeMode(arg, flags);
   }
   printMode(cfg, flags);
@@ -235,7 +275,7 @@ async function cmdReview(rest, flags, cfg) {
 async function cmdStats(rest, flags, cfg) {
   (await import('./hooks.js')).sweep(cfg); // pick up token counts agents wrote after their Stop hook
   const s = summarize(readRecords(), cfg, Date.now(), await getUsage(cfg));
-  if (flags.json) return void process.stdout.write(JSON.stringify({ ...s, recent: undefined, mode: modeState(cfg) }, null, 2) + '\n');
+  if (flags.json) return void process.stdout.write(JSON.stringify({ ...s, recent: undefined, mode: modeState(cfg), access: accessState(cfg) }, null, 2) + '\n');
   const { claude, gemini } = s.totals;
   console.log(c.bold('Calls'));
   console.log(table([
@@ -332,6 +372,9 @@ function cmdLog(rest, flags) {
 }
 
 function cmdConfig(rest) {
+  // Config holds the partner's own permissions (partnerAccess, allowCommands): only the user may change it.
+  if (rest[0] === 'set' && process.env.TANDEM_MANAGED) throw new Error('tandem config can only be changed by the user, not by a partner run');
+  if (rest[0] === 'set' && rest[1] === 'partnerAccess' && !ACCESS_LEVELS.includes(rest[2])) throw new Error(`partnerAccess must be one of ${ACCESS_LEVELS.join(', ')}`);
   if (rest[0] === 'set') return void console.log(`${rest[1]} = ${JSON.stringify(setConfigValue(rest[1], rest[2]))}`);
   if (rest[0] === 'path') return void console.log(configPath());
   console.log(JSON.stringify({ file: configPath(), ledger: ledgerPath(), user: readUserConfig(), effective: loadConfig() }, null, 2));
@@ -538,7 +581,8 @@ const HELP = `tandem — Claude Code + Gemini (Antigravity) as one team
   tandem show [last|<id>|thread:<id>]   render an exchange from its native transcript [--max 4000] [--json]
   tandem baton [claude|gemini]          hand over an agent's latest session in this repo (task, last reply, files, git) [--out f] [--dry-run] [--json]
                                         automatic when that agent hits its limit (baton.auto); see docs/DAILY.md
-  tandem mode [ask|free|solo] [--for 5h]   delegation: only when asked (default) | every turn | never
+  tandem mode [ask|free|solo] [--for 5h] [--access lvl]   delegation: only when asked (default) | every turn | never
+  tandem access [read|edit|full] [--for 8h]   what --edit partner calls may do (default edit; full = like the lead)
   tandem solo [on [--for 5h]|off]       shorthand for tandem mode solo / ask
   tandem prefer [claude|gemini <model>] view or set default models
   tandem pin [<cat> <agent:model>|--clear]   view, set or clear per-category routing pins
@@ -586,6 +630,7 @@ export async function main(argv) {
     case 'usage': return cmdUsage(rest, flags, cfg);
     case 'log': return cmdLog(rest, flags, cfg);
     case 'config': return cmdConfig(rest, flags, cfg);
+    case 'access': return cmdAccess(rest, flags, cfg);
     case 'init': {
       const mod = await import('./init.js');
       return flags.global ? mod.initGlobal(flags) : mod.init(rest[0] || '.', flags);

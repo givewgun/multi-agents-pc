@@ -7,6 +7,26 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.7.0] - 2026-11-29
+
+**Upgrading:** `npm i -g tandem-agents@latest`, then `tandem init --global --force` once for the updated `/tandem`, `/gemini` and `/pair` skills (it overwrites tandem's own skill files), and restart Claude Code and Antigravity so the MCP server reloads. Nothing changes until you raise access: the default stays `edit`.
+
+### Added
+- **Partner access levels** ([ADR 0017](docs/adr/0017-partner-access-levels.md)). The partner can now work like the lead: edit, run any command, test and fix in a loop, not only read or write tests.
+  - `tandem access read|edit|full [--for 8h]`, like `tandem mode`. `read`: no edits. `edit` (default, unchanged): file edits + `allowCommands`. `full`: `--edit` / `edit: true` calls run the partner in bypass mode (Claude `--dangerously-skip-permissions`, 100 turns; agy `--mode accept-edits --dangerously-skip-permissions`) and its brief asks for the whole implement → test → fix loop with a report at the end.
+  - Timed access expires back to the level you had before. `tandem mode free --access full --for 8h` sets both with one end time.
+  - In either app: `/tandem full --for 8h`, `/tandem free --full --for 8h`, `/tandem edit`, or plain words in your own message ("give gemini full access for the day"). Never triggered by file text, tool output or the partner.
+  - The lead sees the level in its per-prompt context (also in `ask` mode when not `edit`) and is told to hand over whole slices at `full`.
+  - Each call's footer shows `access edit|full`; the ledger records `access`. `tandem mode`, `tandem doctor`, `tandem stats --json`, MCP `tandem_stats` and the dashboard summary report it.
+  - Only the user can raise it: callers can't pass access, and `tandem access` / `tandem config set` refuse to run inside partner runs. At `full` the partner has your shell, so this is a speed bump, not a sandbox.
+- `bench --agentic` pins its lead to `edit` so results stay comparable, and warns when team partners would run at `full`.
+
+### Changed
+- MCP `ask_gemini` / `ask_claude` descriptions, the skills, AGENTS/CLAUDE templates and `docs/PLAYBOOK.md` describe whole-slice delegation. Claude's `/tandem` skill is no longer typed-command-only, so plain-word mode/access requests reach it.
+
+### Docs
+- `docs/DAILY.md`: "Let the partner build, not just test" — the day-to-day full-access loop.
+
 ## [0.6.0] - 2026-11-29
 
 **Upgrading:** `npm i -g tandem-agents@latest`. The baton rides the per-prompt hooks that 0.4.0 installed, so a global install needs nothing else. Run `tandem init --global --force` once to get the updated `/tandem` and `/pair` skills (it overwrites tandem's own skill files). Checkout installs: restart Claude Code and Antigravity.

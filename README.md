@@ -95,7 +95,7 @@ tandem review --agent both                             # dual review of your git
 tandem dashboard --open                                # local UI: work split, budgets, conversations
 ```
 
-Delegation is **opt-in**: each agent works alone until you ask. Inside **Claude Code**, say *"ask gemini …"*, `/gemini` or `/pair`. Inside **Antigravity**, say *"ask claude to review this diff"* or `/pair`. In either, *"use tandem freely"* lets the lead split the task and delegate by its own judgment. To skip saying it every prompt, switch the session mode: `/tandem free` (or `tandem mode free --for 3h`) makes every prompt count as "use tandem freely" in both apps, `/tandem solo` blocks all calls between agents, `/tandem ask` returns to the default. See [docs/DAILY.md](docs/DAILY.md) for daily habits.
+Delegation is **opt-in**: each agent works alone until you ask. Inside **Claude Code**, say *"ask gemini …"*, `/gemini` or `/pair`. Inside **Antigravity**, say *"ask claude to review this diff"* or `/pair`. In either, *"use tandem freely"* lets the lead split the task and delegate by its own judgment. To skip saying it every prompt, switch the session mode: `/tandem free` (or `tandem mode free --for 3h`) makes every prompt count as "use tandem freely" in both apps, `/tandem solo` blocks all calls between agents, `/tandem ask` returns to the default. To give the partner full shell/edit access temporarily, run `/tandem full --for 8h` (or `/tandem free --full --for 8h`, or `tandem access full --for 8h`). See [docs/DAILY.md](docs/DAILY.md) for daily habits.
 
 ## Commands
 
@@ -103,7 +103,8 @@ Delegation is **opt-in**: each agent works alone until you ask. Inside **Claude 
 |---|---|
 | `tandem ask <gemini\|claude> "prompt"` | One call. `--model`, `--edit`, `--file`, `--continue <id>`, `--thread <id>`, `--lead a`, `--category <c>`, `--json`, `--timeout 15m` |
 | `tandem route "task"` | Agent + model recommendation, budget-aware. Spends no tokens (`--lead claude\|gemini`, `--category <c>`) |
-| `tandem mode [ask\|free\|solo] [--for 5h]` | Delegation mode for both apps: `ask` only when you ask (default), `free` every prompt counts as "use tandem freely" (per-prompt hooks), `solo` blocks every call between agents. `/tandem <mode>` inside either app. `tandem solo on\|off` is shorthand |
+| `tandem mode [ask\|free\|solo] [--for 5h] [--access read\|edit\|full]` | Delegation mode for both apps: `ask` only when you ask (default), `free` every prompt counts as "use tandem freely" (per-prompt hooks), `solo` blocks every call between agents. `/tandem <mode>` inside either app. `tandem solo on\|off` is shorthand |
+| `tandem access [read\|edit\|full] [--for 8h]` | Partner access cap for `--edit` calls: `read` blocks edits, `edit` allows file edits + `allowCommands` (default), `full` runs in bypass mode. `/tandem full --for 8h` or `/tandem access edit` inside either app |
 | `tandem run "task"` | Route, call, and fall back to the other agent on error/quota (`--thread <id>`, `--lead a`, `--category <c>`) |
 | `tandem review [--agent gemini\|claude\|both] [--staged] [--base main]` | Reviews `git diff` (sent in the prompt, so no shell permissions needed) |
 | `tandem baton [claude\|gemini]` | Hand over an agent's latest session in this repo (task, last reply, files, git state); automatic when that agent hits its limit. `--out f`, `--dry-run`, `--json`. `/tandem baton` inside either app |
@@ -197,6 +198,7 @@ Each side only sees the *other* agent, so neither calls itself in a loop.
 ## Safety defaults
 
 - Delegated calls are **read-only** unless you pass `--edit`. With `--edit`, file edits are allowed and shell commands are still denied, so by default a partner can edit but not run your tests. To let it verify its work, opt in to specific commands: `tandem config set allowCommands "npm test;node --test"`. They are granted on `--edit` calls only, as Claude `Bash(…:*)`/`PowerShell(…:*)` and agy `command(…)` rules. Only the user can set them, never a calling agent. Shells, bare runners (`npm`, `node`) and inline-eval flags (`-e`, `-c`) are rejected. Running tests runs repo code the agent may have written, so only enable this for repos you trust.
+- **`partnerAccess`** (`read` | `edit` | `full`, default `edit`) caps what `--edit` calls can do (user-only; callers cannot raise it, and `tandem access` / `tandem config set` are refused inside partner runs). `read` blocks edits even with `--edit`; `edit` allows file edits plus `allowCommands`; `full` (prefer `tandem access full --for 8h` or `/tandem full --for 8h` so it expires back to your previous level) runs `--edit` calls in bypass mode (`--dangerously-skip-permissions`) so the partner can run the whole dev loop (edit, build/test, fix). **Warning:** under `full`, the partner has your full shell with no sandbox — only enable it if you trust the partner as much as the lead, commit before delegating edits, and keep one writer per file set.
 - No shell is used to launch agents (argv arrays). Free text goes to `.cmd` shims via stdin.
 - The dashboard binds to `127.0.0.1` and rejects non-local `Host`/`Origin` headers (DNS rebinding guard).
 - Everything stays local in `~/.tandem/` (override with `TANDEM_HOME`). Prompts are not copied into the ledger — only lengths and pointers to native transcripts.

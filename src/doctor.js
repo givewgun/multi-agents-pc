@@ -3,7 +3,7 @@ import path from 'node:path';
 import os from 'node:os';
 import { run } from './proc.js';
 import { findAgy, findClaude, askGemini, askClaude, commandPrefixes } from './agents.js';
-import { tandemHome, configPath } from './config.js';
+import { tandemHome, configPath, accessState } from './config.js';
 import { readRecords } from './ledger.js';
 import { c } from './format.js';
 
@@ -48,6 +48,11 @@ export async function doctor(cfg, flags = {}) {
   if (granted.length) ok(`headless agents may run on --edit calls: ${granted.join('; ')}`);
   else warn('headless agents cannot run tests (on --edit calls they edit, then can only read the code)',
     'tandem config set allowCommands "npm test;node --test"   (opt-in; --edit calls only; tests run repo code, so trusted repos only)');
+
+  const { access, until } = accessState(cfg);
+  if (access === 'full') warn(`partnerAccess full${until ? ` until ${until}` : ''}: --edit calls run the partner with no permission checks (any file, any command), like a lead in bypass mode`,
+    'commit before delegating; tandem access edit to go back');
+  else ok(`partnerAccess ${access}: --edit calls ${access === 'read' ? 'stay read-only' : 'may edit files and run allowCommands'}${access === 'read' ? '' : ' (tandem access full [--for 8h] for lead-level access)'}`);
 
   if (flags.live) {
     console.log(c.dim('\nlive checks (2 tiny calls)…'));

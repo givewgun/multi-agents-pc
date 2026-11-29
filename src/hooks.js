@@ -5,7 +5,7 @@ import { readFileSync, mkdirSync, existsSync, openSync, readSync, fstatSync, sta
 import path from 'node:path';
 import os from 'node:os';
 import { fileURLToPath } from 'node:url';
-import { tandemHome, loadConfig, DEFAULT_CONFIG, modeContext, modeState } from './config.js';
+import { tandemHome, loadConfig, DEFAULT_CONFIG, modeContext, modeState, accessState } from './config.js';
 import { makeRecord, appendRecord, claudeEquivalentUsd, readRecords } from './ledger.js';
 import { which, isShim } from './proc.js';
 import { batonForPrompt, writeJsonAtomic } from './baton.js';
@@ -204,7 +204,7 @@ export async function runHook(agent, event = 'stop') {
   }
 }
 
-export const MODE_RESET = 'tandem mode: ask. Earlier tandem mode notes no longer apply: delegate only when the user asks.';
+export const MODE_RESET = 'tandem mode: ask, partner access: edit. Earlier tandem mode and access notes no longer apply: delegate only when the user asks.';
 
 /**
  * What the per-prompt hook injects now, given the key it injected last in this session (pure).
@@ -214,8 +214,10 @@ export const MODE_RESET = 'tandem mode: ask. Earlier tandem mode notes no longer
  */
 export function modeInjection(agent, cfg, last, now = Date.now()) {
   const { mode, until } = modeState(cfg, now);
-  const key = `${mode}|${until || ''}`;
-  if (mode === 'ask') return { key, text: last && last !== key ? MODE_RESET : null };
+  const acc = accessState(cfg, now);
+  // Default access (edit) keeps the old keys, so sessions injected before 0.7 are not re-notified.
+  const key = `${mode}|${until || ''}${acc.access === 'edit' ? '' : `|${acc.access}|${acc.until || ''}`}`;
+  if (key === 'ask|') return { key, text: last && last !== key ? MODE_RESET : null };
   return { key, text: agent === 'claude' || last !== key ? modeContext(cfg, agent, now) : null };
 }
 

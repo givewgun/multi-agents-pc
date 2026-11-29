@@ -10,7 +10,7 @@ description: >-
 
 0. **Asked?** Only when the user asked (see description); "use tandem freely" covers the rest of that task, a "tandem mode: free" system message (injected when the mode changes; persists in chat) covers every prompt. "solo mode is on" → do it yourself.
 1. **Worth a Claude call?** Claude's plan window is scarcer (~70k token overhead per headless call).
-   - **Call Claude for:** final diff review, plan critique, bugs stuck after 2 attempts, high-stakes architecture decisions.
+   - **Call Claude for:** final diff review, plan critique, bugs stuck after 2 attempts, high-stakes architecture decisions. With `edit: true` and `partnerAccess full`, Claude can also take a whole implementation slice (implement, run tests/build, fix) on files you aren't editing; verify the diff.
    - **Do it yourself for:** reading many files, web research, boilerplate, tests, UI. Classify the task yourself and check `route_task` with that `category` (`self: true` → do it yourself).
 2. **Pick model:** if the user named a model, use exactly that. Otherwise default to `sonnet`; use `opus` only for genuinely hard problems (`haiku` for tiny checks).
 3. **Keep it lean & batched:** send diffs, file paths, or concise summaries — never file dumps. Batch related questions into one call.

@@ -22,6 +22,26 @@ Session modes, shared by both apps (type `/tandem <mode>` in either, or `tandem 
 | `free` | Every prompt counts as "use tandem freely": the lead delegates by judgment without you repeating it |
 | `solo` | Every call between agents is blocked, both directions |
 
+### Let the partner build, not just test
+
+By default (`edit`) the partner can change files but only run the commands in `allowCommands`, so it mostly reads, reviews and writes tests. Raise it for a work session and it codes like the lead:
+
+```
+/tandem free --full --for 8h        # or say "use gemini freely, full access, for today"
+```
+
+Then just ask for features ("add retry to the MCP server, with tests"). The lead keeps the judgment-heavy part and hands the partner a whole slice with its own files: implement, run `npm test`, fix, repeat. The partner ends with a report (files changed, commands run, results). The lead reads the diff and re-runs the tests before telling you it's done. The footer shows `access full`.
+
+| Access | Partner on an edit call | Set with |
+|---|---|---|
+| `read` | Reads only, even when asked to edit | `/tandem read` |
+| `edit` (default) | Edits files, runs `allowCommands` only | `/tandem edit` |
+| `full` | Any file, any command, no prompts, like the lead | `/tandem full --for 8h` |
+
+- `--for` ends it and goes back to your previous level. `/tandem` shows mode and access.
+- Commit before big handoffs, so anything the partner breaks is one `git checkout` away.
+- `full` hands the partner your whole shell. Use it on repos you trust, and drop back with `/tandem edit`.
+
 ## In Antigravity (Gemini leads)
 
 Same team, roles swapped. Say "work with claude", "ask claude", "/pair", "get claude's review", or "use tandem freely". Gemini uses the tandem plugin's `ask_claude` tool, which prompts you first because it uses Claude limits, and keeps those calls small. Best when the work is big, UI-heavy, or parallel.
@@ -71,6 +91,6 @@ tandem dashboard --open                # savings, budget, flow
 2. **Use the 2-strike rule for stuck bugs.** After two failed fix attempts by the lead, ask the partner for 3 alternative hypotheses instead of letting one agent dig deeper into a bad assumption.
 3. **Skip delegation on tiny, tightly-coupled edits.** Handoffs cost context and latency; if the lead already holds the mental model, let it finish the edit itself (`tandem route --lead <you>` marks these `self: true`).
 4. **Give Claude fewer, bigger jobs.** Each headless Claude call carries ~70k tokens of overhead (bench). Batch questions and send diffs or concise summaries.
-5. **Commit before `--edit`.** Makes the partner's changes one `git diff` away.
+5. **Commit before `--edit`.** Makes the partner's changes one `git diff` away. Doubly so at `full` access.
 6. **Check `tandem usage` and `tandem stats` periodically.** Keep headroom for your own interactive sessions (Claude's default tandem cap is 80%), and notice if you're burning Claude on mechanical typing.
 7. **Not sure the routing fits your work?** Add a task to `src/bench/tasks.js`, run `tandem bench`, and tune the rule (ADR 0005).

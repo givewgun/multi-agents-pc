@@ -2,7 +2,7 @@ import path from 'node:path';
 import os from 'node:os';
 import { readFileSync } from 'node:fs';
 import { which, run, isShim } from './proc.js';
-import { resolveGeminiModel, resolveClaudeModel } from './config.js';
+import { resolveGeminiModel, resolveClaudeModel, accessFor } from './config.js';
 import { parseClaudeRateLimit } from './usage.js';
 
 const home = os.homedir();
@@ -87,7 +87,14 @@ function result(agent, model, fields) {
 
 // A single denied action makes headless agy end its turn with an empty answer (seen 3× while
 // building v0.2). Say so up front, and retry once in the same conversation if it still happens.
-export const headlessNote = (edit, allow = []) => {
+export const headlessNote = (access, allow = []) => {
+  if (access === 'full') {
+    return '[tandem] Headless run with full access: you can edit files and run any shell command, like the lead. ' +
+      'Do the whole loop: make the change, run the relevant tests or build, fix failures, and repeat until they pass. ' +
+      'Stay inside the task: no git commit or push, no installs or deletes outside this repo, no changes to agent or tandem settings, unless the task says so. ' +
+      'End with a short report: files changed, commands run and their results. Never end your turn with an empty answer.\n\n';
+  }
+  const edit = access === true || access === 'edit';
   // Commands granted for this call (e.g. command(node --test)) must be advertised, or agy never tries them.
   const extra = allow.map((r) => /^command\((.+)\)$/.exec(r)?.[1]).filter(Boolean);
   const also = extra.length ? `; also allowed for this run: ${extra.map((x) => `\`${x}\``).join(', ')}, run from the current directory as a single command with no pipes, \`&&\` or \`cd\`` : '';
@@ -114,7 +121,7 @@ const sumUsage = (a, b) => Object.fromEntries(Object.keys(a).map((k) => [k, (a[k
 
 /** Gemini via Antigravity CLI headless mode. No --mode = edits and shell commands soft-denied. */
 export async function askGemini(opts, cfg) {
-  const note = headlessNote(!!opts.edit, opts.allow);
+  const note = headlessNote(accessOf(opts), opts.allow);
   const first = await askGeminiOnce({ ...opts, prompt: note + opts.prompt }, cfg);
   if (first.status !== 'denied' || first.text || !first.sessionId || opts.noRetry) return first;
   const retry = await askGeminiOnce({
@@ -153,6 +160,7 @@ async function askGeminiOnce(opts, cfg) {
     : ['-p', prompt, '--output-format', 'json'];
   args.push('--print-timeout', `${Math.ceil(timeoutMs / 1000)}s`);
   if (edit) args.push('--mode', 'accept-edits');
+  if (accessOf(opts) === 'full') args.push('--dangerously-skip-permissions');
   if (model) args.push('--model', model);
   if (effort) args.push('--effort', effort);
   if (conversation) args.push('--conversation', conversation);
@@ -195,12 +203,15 @@ async function askGeminiOnce(opts, cfg) {
     denied,
     error: success ? null : (j.error || j.status),
     stderr: r.stderr,
+    access: accessOf(opts),
   });
 }
 
 /** Claude Code headless mode. Prompt goes via stdin so npm .cmd shims stay shell-safe. */
 export async function askClaude(opts, cfg) {
-  const { prompt, edit = false, resume, maxTurns = 30, cwd = process.cwd() } = opts;
+  const access = accessOf(opts);
+  // A full-access run does the implement → test → fix loop itself, which takes many more turns.
+  const { prompt, edit = false, resume, maxTurns = access === 'full' ? 100 : 30, cwd = process.cwd() } = opts;
   const alias = opts.model || cfg.defaults.claudeModel;
   const model = resolveClaudeModel(alias);
   const timeoutMs = opts.timeoutMs || cfg.timeouts.claudeMs;
@@ -210,7 +221,8 @@ export async function askClaude(opts, cfg) {
   // Default permission mode in -p: reads allowed, edits/commands denied unless allow-listed.
   // stream-json (needs --verbose) carries the plan's rate_limit_event next to the usual result.
   const args = ['-p', '--output-format', 'stream-json', '--verbose', '--model', alias, '--max-turns', String(maxTurns)];
-  if (edit) args.push('--permission-mode', 'acceptEdits');
+  if (access === 'full') args.push('--dangerously-skip-permissions');
+  else if (edit) args.push('--permission-mode', 'acceptEdits');
   if (resume) args.push('--resume', resume);
   if (opts.allow?.length) args.push('--allowedTools', opts.allow.join(','));
   if (opts.disallow?.length) args.push('--disallowedTools', opts.disallow.join(','));
@@ -251,6 +263,7 @@ export async function askClaude(opts, cfg) {
     error: j.is_error ? String(j.result || j.subtype) : null,
     stderr: r.stderr,
     plan,
+    access,
   });
 }
 
@@ -310,14 +323,29 @@ export function commandGrants(agent, cfg, edit) {
 export function shellDeniedHint(denied = [], cfg) {
   if (!denied.some((d) => /^(Bash|PowerShell|command)$/.test(d))) return '';
   const granted = commandPrefixes(cfg);
+  const full = 'or tandem access full [--for 8h] for lead-level access';
   return granted.length
-    ? `shell denied outside allowCommands (${granted.join('; ')}); granted on --edit calls only`
-    : 'shell denied: to let headless agents run tests on --edit calls, the user can run tandem config set allowCommands "npm test;node --test"';
+    ? `shell denied outside allowCommands (${granted.join('; ')}); granted on --edit calls only (${full})`
+    : `shell denied: to let headless agents run tests on --edit calls, the user can run tandem config set allowCommands "npm test;node --test" (${full})`;
+}
+
+/** Access of a direct askGemini/askClaude call: explicit opts.access, else from opts.edit. */
+const accessOf = (opts) => (['read', 'edit', 'full'].includes(opts.access) ? opts.access : opts.edit ? 'edit' : 'read');
+
+/**
+ * Options for a delegated call. Access = the caller's edit request capped by the USER's
+ * partnerAccess (ADR 0017); a caller can never pass access itself.
+ */
+export function callOpts(agent, opts, cfg) {
+  const access = accessFor(cfg, opts.edit);
+  const out = { ...opts, access, edit: access !== 'read' };
+  const grants = access === 'edit' ? commandGrants(agent, cfg, true) : [];
+  if (grants.length) out.allow = [...new Set([...(opts.allow || []), ...grants])];
+  return out;
 }
 
 export function ask(agent, opts, cfg) {
-  const grants = commandGrants(agent, cfg, opts.edit);
-  if (grants.length) opts = { ...opts, allow: [...new Set([...(opts.allow || []), ...grants])] };
+  opts = callOpts(agent, opts, cfg);
   if (agent === 'gemini') return askGemini(opts, cfg);
   if (agent === 'claude') return askClaude(opts, cfg);
   throw new Error(`Unknown agent "${agent}" (use gemini or claude)`);

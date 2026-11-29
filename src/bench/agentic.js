@@ -86,6 +86,10 @@ export async function agenticBench(flags, cfg) {
   const bad = names.find((n) => !SETUPS[n]);
   if (bad) throw new Error(`Unknown setup "${bad}". Available: ${Object.keys(SETUPS).join(', ')}`);
   if (names.some((n) => SETUPS[n].team) && soloBlock(loadConfig())) throw new Error('solo mode is on: team setups need delegation. Run `tandem solo off`, or pick solo setups with --setups.');
+  // Results must stay comparable across runs: the lead always gets the same edit + test-allowlist rights.
+  // Team partners are spawned by the MCP server and follow the user's live partnerAccess.
+  if (cfg.partnerAccess === 'full') process.stderr.write('! partnerAccess is full: team partners run without permission checks, so team results are not comparable to edit-level runs\n');
+  cfg = { ...cfg, partnerAccess: 'edit' };
   const root = path.resolve(flags.workdir || path.join(os.tmpdir(), 'tandem-bench'));
   mkdirSync(root, { recursive: true });
   const jobs = [];

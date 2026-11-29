@@ -6,7 +6,7 @@ import { readFileSync, writeFileSync, renameSync, mkdirSync, existsSync, statSyn
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { callAndLog, currentBudget } from './cli.js';
-import { tandemHome, loadConfig, soloBlock, modeState } from './config.js';
+import { tandemHome, loadConfig, soloBlock, modeState, accessState } from './config.js';
 import { shellDeniedHint } from './agents.js';
 import { sweep } from './hooks.js';
 import { getUsage } from './usage.js';
@@ -85,7 +85,7 @@ const SUPPORTED = ['2025-11-25', '2025-06-18', '2025-03-26', '2024-11-05'];
 const promptProps = {
   prompt: { type: 'string', description: 'Self-contained task. The other agent cannot see this conversation: include goal, files, constraints, and desired output format.' },
   cwd: { type: 'string', description: 'Absolute path to the project/workspace directory to run in. Always pass your active workspace path when calling from a global or plugin MCP server.' },
-  edit: { type: 'boolean', description: 'Allow file edits. Default false (read-only). Commit first so the diff is reviewable.' },
+  edit: { type: 'boolean', description: 'Let the partner change things. Default false (read-only). What it may then do is set by the user (partnerAccess): edit = file edits + allowCommands; full = any file and shell command, like you, so it can implement, run tests and iterate on its own. The footer shows the access it got. Commit first and give it files you are not editing.' },
   thread: { type: 'string', description: 'Thread id for a multi-call conversation (plan-critique, review rounds): calls with the same id in this workspace reuse one partner session. Omit for a fresh session; each reused call re-sends the whole prior conversation to the model.' },
   category: { type: 'string', enum: CATEGORIES, description: 'Your classification of this task (you have read it; tandem\'s keyword rules have not). Picks the model when `model` is omitted and labels the call in the ledger.' },
 };
@@ -95,7 +95,7 @@ function tools(expose) {
   if (expose === 'gemini' || expose === 'both') {
     list.push({
       name: 'ask_gemini',
-      description: 'Delegate to Gemini (Google Antigravity) to save Claude usage: reading many files, codebase summaries, web research with Google Search, boilerplate/tests, first-pass review, second opinions. Call only when the user asks or says "use tandem freely", never on your own initiative. Returns Gemini\'s answer.',
+      description: 'Delegate to Gemini (Google Antigravity) to save Claude usage: reading many files, codebase summaries, web research with Google Search, boilerplate/tests, first-pass review, second opinions, or (with edit) a whole implementation slice it builds and tests itself. Call only when the user asks or says "use tandem freely", never on your own initiative. Returns Gemini\'s answer.',
       inputSchema: {
         type: 'object',
         properties: {
@@ -110,7 +110,7 @@ function tools(expose) {
   if (expose === 'claude' || expose === 'both') {
     list.push({
       name: 'ask_claude',
-      description: 'Ask Claude (Claude Code) for final code review, hard debugging, or architecture decisions. Call only when the user asks or says "use tandem freely", never on your own initiative. Uses the user\'s Claude limits: call sparingly, send diffs/summaries instead of file dumps, and batch questions into one call.',
+      description: 'Ask Claude (Claude Code) for final code review, hard debugging, architecture decisions, or (with edit) a whole implementation slice it builds and tests itself. Call only when the user asks or says "use tandem freely", never on your own initiative. Uses the user\'s Claude limits: call sparingly, send diffs/summaries instead of file dumps, and batch questions into one call.',
       inputSchema: {
         type: 'object',
         properties: {
@@ -195,7 +195,7 @@ async function callToolNow(name, a, expose, _cfg, getClientRoot) {
   if (name === 'tandem_stats') {
     sweep(liveCfg);
     const s = summarize(readRecords(), liveCfg, Date.now(), await getUsage(liveCfg));
-    return text(JSON.stringify({ totals: s.totals, savings: s.savings, budget: s.budget, mode: modeState(liveCfg) }, null, 2));
+    return text(JSON.stringify({ totals: s.totals, savings: s.savings, budget: s.budget, mode: modeState(liveCfg), access: accessState(liveCfg) }, null, 2));
   }
   const agent = name === 'ask_gemini' ? 'gemini' : name === 'ask_claude' ? 'claude' : null;
   if (!agent || !tools(expose).some((t) => t.name === name)) return text(`Unknown tool ${name}`, true);
@@ -248,7 +248,7 @@ async function callToolNow(name, a, expose, _cfg, getClientRoot) {
   const sessionMode = thread ? `thread ${thread}` : resumed ? 'resumed session' : 'fresh session';
   const reuse = reuseNote(agent, res.usage, resumed);
   const pluginNote = !explicitCwd && PLUGIN_DIR_RE.test(workDir) ? ' · note: ran in plugin dir; pass cwd for workspace access' : '';
-  const footer = `\n\n[${res.agent} ${res.model} · ${res.status} · ${Math.round(res.durationMs / 1000)}s · ${res.usage.total} tokens · session ${res.sessionId} · ${sessionMode}${res.denied.length ? ` · denied: ${res.denied.join(', ')}` : ''}${shellDeniedHint(res.denied, liveCfg) ? ` · ${shellDeniedHint(res.denied, liveCfg)}` : ''}${agent === 'gemini' ? ` · ≈$${rec.claudeEquivUsd.toFixed(4)} of Claude usage offloaded` : ''}${pluginNote}${reuse ? ` · ${reuse}` : ''}]`;
+  const footer = `\n\n[${res.agent} ${res.model} · ${res.status} · ${Math.round(res.durationMs / 1000)}s · ${res.usage.total} tokens · session ${res.sessionId} · ${sessionMode}${res.access && res.access !== 'read' ? ` · access ${res.access}` : ''}${res.denied.length ? ` · denied: ${res.denied.join(', ')}` : ''}${shellDeniedHint(res.denied, liveCfg) ? ` · ${shellDeniedHint(res.denied, liveCfg)}` : ''}${agent === 'gemini' ? ` · ≈$${rec.claudeEquivUsd.toFixed(4)} of Claude usage offloaded` : ''}${pluginNote}${reuse ? ` · ${reuse}` : ''}]`;
   if (!res.ok) return text(`${res.agent} failed (${res.status}): ${res.error || 'no output'}${footer}`, true);
   return text(res.text + footer);
 }
