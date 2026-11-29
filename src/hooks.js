@@ -8,6 +8,7 @@ import { fileURLToPath } from 'node:url';
 import { tandemHome, loadConfig, DEFAULT_CONFIG, modeContext, modeState } from './config.js';
 import { makeRecord, appendRecord, claudeEquivalentUsd, readRecords } from './ledger.js';
 import { which, isShim } from './proc.js';
+import { batonForPrompt } from './baton.js';
 
 const BIN = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'bin', 'tandem.js');
 const statePath = () => path.join(tandemHome(), 'hook-state.json');
@@ -160,6 +161,18 @@ export function sweep(cfg = DEFAULT_CONFIG, { withinMs = 24 * 3600_000, now = Da
   return n;
 }
 
+/**
+ * Keep how an Antigravity turn ended (`terminationReason` / `error` from its Stop payload): its
+ * transcript has no record of quota errors, and the baton (ADR 0016) needs it. Only updates a
+ * session reconcile already knows, so a missing `logged` can never cause a double count.
+ */
+export function recordEnd(agent, sessionId, p, now = Date.now()) {
+  if (!sessionId || !p?.terminationReason) return;
+  const st = readState()[agent]?.[sessionId];
+  if (!isObj(st)) return;
+  saveSession(agent, sessionId, { ...st, end: { reason: String(p.terminationReason), error: p.error ? String(p.error).slice(0, 500) : null, at: new Date(now).toISOString() } });
+}
+
 async function readStdin() {
   if (process.stdin.isTTY) return '';
   process.stdin.setEncoding('utf8');
@@ -186,7 +199,10 @@ export async function runHook(agent, event = 'stop') {
     try { cfg = loadConfig(); } catch { /* bad config must not break the hook */ }
     const p = JSON.parse((await readStdin()).replace(/^\uFEFF/, '') || '{}');
     if (agent === 'claude') reconcile('claude', p.session_id, p.transcript_path, { cwd: p.cwd, cfg, touch: true });
-    else if (agent === 'gemini') reconcile('gemini', p.conversationId, p.transcriptPath, { cwd: p.cwd || p.workspacePaths?.[0], cfg, modelHint: p.modelName, touch: true });
+    else if (agent === 'gemini') {
+      reconcile('gemini', p.conversationId, p.transcriptPath, { cwd: p.cwd || p.workspacePaths?.[0], cfg, modelHint: p.modelName, touch: true });
+      recordEnd('gemini', p.conversationId, p);
+    }
   } catch { /* never break the agent */ } finally {
     // Antigravity requires a JSON decision on stdout; anything but "continue" lets the agent stop.
     if (agent === 'gemini') process.stdout.write('{"decision":"stop"}\n');
@@ -226,8 +242,14 @@ async function promptHook(agent) {
     let state = {};
     try { state = JSON.parse(readFileSync(modeStatePath(), 'utf8')); } catch { /* first run */ }
     if (!isObj(state)) state = {};
-    const inj = modeInjection(agent, loadConfig(), state[session]);
+    const cfg = loadConfig();
+    const inj = modeInjection(agent, cfg, state[session]);
     text = inj.text;
+    // Baton pass (ADR 0016): its own failure must never cost the mode note.
+    try {
+      const baton = await batonForPrompt(agent, p, cfg);
+      if (baton) text = text ? `${text}\n\n${baton}` : baton;
+    } catch { /* no baton this time */ }
     // Only free/solo sessions need memory; an ask session has no entry (same as "never injected"),
     // so plain ask traffic can't push active sessions out of the pruned file.
     const ask = inj.key === 'ask|';

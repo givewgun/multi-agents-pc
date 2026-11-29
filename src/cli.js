@@ -506,6 +506,28 @@ async function cmdShow(rest, flags) {
   }
 }
 
+async function cmdBaton(rest, flags, cfg) {
+  const [who] = rest;
+  if (who && !['claude', 'gemini'].includes(who)) throw new Error('Usage: tandem baton [claude|gemini] [--cwd dir] [--out file] [--dry-run] [--json]');
+  // Run from inside an agent, the baton is the *other* agent's session (that agent's own is the current one).
+  const caller = inferCaller(flags);
+  const from = who || (caller === 'claude' ? 'gemini' : caller === 'gemini' ? 'claude' : null);
+  const maxChars = flags['max-chars'] !== undefined ? Number(flags['max-chars']) : undefined;
+  if (maxChars !== undefined && !(Number.isInteger(maxChars) && maxChars >= 1000)) throw new Error('--max-chars takes a whole number >= 1000');
+  const bcfg = maxChars ? { ...cfg, baton: { ...(cfg.baton || {}), maxChars } } : cfg;
+  const { manualBaton } = await import('./baton.js');
+  const { text, baton } = await manualBaton({ from, cwd: flags.cwd || process.cwd(), dryRun: !!flags['dry-run'], cfg: bcfg });
+  if (flags.out) {
+    const { writeFileSync, mkdirSync } = await import('node:fs');
+    const { dirname } = await import('node:path');
+    mkdirSync(dirname(flags.out), { recursive: true });
+    writeFileSync(flags.out, `${text}\n`);
+  }
+  if (flags.json) return void console.log(JSON.stringify({ baton, text, out: flags.out || null }, null, 2));
+  console.log(text);
+  if (flags.out) process.stderr.write(c.dim(`\nwritten to ${flags.out}\n`));
+}
+
 const HELP = `tandem — Claude Code + Gemini (Antigravity) as one team
 
   tandem ask <gemini|claude> "prompt"   one call  [--model m] [--edit] [--file f] [--continue id] [--thread id] [--lead a] [--category c] [--json]
@@ -513,6 +535,8 @@ const HELP = `tandem — Claude Code + Gemini (Antigravity) as one team
   tandem run "task"                     route + call, falls back to the other agent on failure [--thread id] [--lead a] [--category c]
   tandem review [--agent gemini|claude|both] [--staged] [--base ref] [--thread id]   review git diff
   tandem show [last|<id>|thread:<id>]   render an exchange from its native transcript [--max 4000] [--json]
+  tandem baton [claude|gemini]          hand over an agent's latest session in this repo (task, last reply, files, git) [--out f] [--dry-run] [--json]
+                                        automatic when that agent hits its limit (baton.auto); see docs/DAILY.md
   tandem mode [ask|free|solo] [--for 5h]   delegation: only when asked (default) | every turn | never
   tandem solo [on [--for 5h]|off]       shorthand for tandem mode solo / ask
   tandem prefer [claude|gemini <model>] view or set default models
@@ -548,6 +572,7 @@ export async function main(argv) {
     case 'ask': return cmdAsk(rest, flags, cfg);
     case 'route': return cmdRoute(rest, flags, cfg);
     case 'mode': return cmdMode(rest, flags, cfg);
+    case 'baton': return cmdBaton(rest, flags, cfg);
     case 'solo': return cmdSolo(rest, flags, cfg);
     case 'run': return cmdRun(rest, flags, cfg);
     case 'review': return cmdReview(rest, flags, cfg);

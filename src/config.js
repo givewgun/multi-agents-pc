@@ -60,6 +60,9 @@ export const DEFAULT_CONFIG = {
   // free: the user pre-approved delegation on every turn. solo: block every agent-to-agent call.
   // An expired `until` falls back to ask.
   mode: { value: 'ask', until: null },
+  // Baton pass (ADR 0016): when one agent hits its plan limit, the other app's next prompt gets a
+  // handoff (0 tokens to build, <= maxChars injected once). windowMin = how recent that session must be.
+  baton: { auto: true, maxChars: 16000, windowMin: 30 },
   paths: { agy: null, claude: null },
 };
 
