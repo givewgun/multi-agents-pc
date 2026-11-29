@@ -134,21 +134,34 @@ export function findPartnerSession(partner, cwd, { now = Date.now(), windowMs = 
       }
     } catch { /* no project dir */ }
   }
-  let best = null;
+  const live = [];
   for (const [sessionId, c] of cands) {
     let mtimeMs;
     try { mtimeMs = statSync(c.path).mtimeMs; } catch { continue; }
     if (now - mtimeMs > windowMs || (sinceMs != null && mtimeMs <= sinceMs)) continue;
-    if (!best || mtimeMs > best.mtimeMs) best = { sessionId, path: c.path, mtimeMs, end: c.end };
+    live.push({ sessionId, path: c.path, mtimeMs, end: c.end });
   }
-  return best;
+  // Newest first; for Claude, skip headless `claude -p` runs (tandem's own ask_claude/review calls
+  // share the project dir). Only the few newest files are opened.
+  live.sort((a, b) => b.mtimeMs - a.mtimeMs);
+  for (const s of live) if (partner !== 'claude' || !isHeadlessClaude(s.path)) return s;
+  return null;
+}
+
+/** Claude Code marks headless (`claude -p` / SDK) sessions with entrypoint "sdk-cli" on every entry. */
+export function isHeadlessClaude(file) {
+  try {
+    const { head } = readEnds(file, 16 * 1024, 0);
+    return head.some((l) => l.includes('"entrypoint":"sdk-cli"') || l.includes('"entrypoint": "sdk-cli"'));
+  } catch { return false; }
 }
 
 // Apps and hooks wrap extra context into user messages as <tag_name>…</tag_name> or <tag-name>…
 // blocks (system reminders, IDE selection, browser instructions, pasted content). Not the user's words.
 const INJECTED_BLOCK = /<([a-z]+(?:[_-][a-z]+)+)\b[^>]*>[\s\S]*?<\/\1>/gi;
 export const stripInjected = (s) => String(s || '').replace(INJECTED_BLOCK, '').trim();
-const SKIP_PROMPT =/^\s*(<command-|<local-command|<system-reminder|Caveat:|\[Request interrupted)/;
+// Slash-command echoes and interrupts aren't prompts. Reminder-only messages become '' after stripInjected.
+const SKIP_PROMPT = /^\s*(<command-|<local-command|Caveat:|\[Request interrupted)/;
 const EDIT_TOOL = /^(edit|multiedit|write|notebookedit)$|write|edit|replace|create_file|patch/i;
 const PATH_KEY = /^(file_?path|notebook_?path|path|target_?file|absolute_?path)$/i;
 
@@ -255,7 +268,8 @@ export function buildReturnNote({ baton, partner, partnerSession = null, ext = n
     git.status && `## Uncommitted now\n${lines(git.status, 40)}`,
     ext?.lastReply && `## ${NAME[partner]}'s last reply\n${cut(ext.lastReply, 3000)}`,
   ];
-  const outro = `Next: tell the user in one line that ${NAME[partner]} worked while you were out, review the changes (\`git log\`, \`git diff ${String(baton.head).slice(0, 12)}\`), then continue.`;
+  const review = baton.head ? `\`git log\`, \`git diff ${String(baton.head).slice(0, 12)}\`` : 'the files it touched';
+  const outro = `Next: tell the user in one line that ${NAME[partner]} worked while you were out, review the changes (${review}), then continue.`;
   return fence(intro, sections, outro, maxChars);
 }
 
@@ -271,7 +285,7 @@ export function readBatonState() {
 function sleepSync(ms) { Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms); }
 
 /** Atomic write; Windows rename can fail with EPERM/EBUSY while another process or AV holds the file. */
-function writeJsonAtomic(file, value) {
+export function writeJsonAtomic(file, value) {
   mkdirSync(path.dirname(file), { recursive: true });
   const tmp = `${file}.${process.pid}.tmp`;
   writeFileSync(tmp, JSON.stringify(value, null, 2) + '\n');
@@ -330,8 +344,12 @@ export async function batonForPrompt(agent, p, cfg, { now = Date.now(), home = o
   // 1. Return leg: this agent handed off earlier and the partner has worked since.
   const ret = state.batons.findLast((b) => b.from === agent && !b.returnDone && b.cwd === ncwd && now - Date.parse(b.at) < RETURN_TTL_MS);
   if (ret) {
-    if (ret.returnAt && answeredSince(agent, ownTranscript, ret.returnAt)) {
+    // Done once the agent answered after seeing the note, in this session or the one that got it.
+    const answered = ret.returnAt && (answeredSince(agent, ownTranscript, ret.returnAt) || (ret.returnTranscript && ret.returnTranscript !== ownTranscript && answeredSince(agent, ret.returnTranscript, ret.returnAt)));
+    if (answered) {
       updateBatonState((s) => { const b = s.batons.find((x) => x.id === ret.id); if (b) b.returnDone = true; });
+    } else if (agent === 'gemini' && ret.returnTo === key) {
+      // Antigravity keeps injected system messages in the conversation: once per session is enough.
     } else {
       // Partner work since the handoff shows up as a partner transcript written after it. Checking
       // that first (file stats only) keeps git off the hot path while nothing has happened yet.
@@ -339,7 +357,7 @@ export async function batonForPrompt(agent, p, cfg, { now = Date.now(), home = o
       if (ps) {
         const g = await gitFacts(cwd, ret.head);
         const ext = extractSession(partner, readEnds(ps.path, 64 * 1024, BUILD_TAIL));
-        updateBatonState((s) => { const b = s.batons.find((x) => x.id === ret.id); if (b) { b.returnAt ||= new Date(now).toISOString(); b.returnTo = key; } });
+        updateBatonState((s) => { const b = s.batons.find((x) => x.id === ret.id); if (b) { b.returnAt ||= new Date(now).toISOString(); b.returnTo = key; b.returnTranscript = ownTranscript || null; } });
         return buildReturnNote({ baton: ret, partner, partnerSession: ps, ext, git: g, maxChars: bc.maxChars });
       }
     }
@@ -365,11 +383,14 @@ export async function batonForPrompt(agent, p, cfg, { now = Date.now(), home = o
   const g = await gitFacts(cwd);
   const text = buildBaton({ from: partner, to: agent, sessionId: ps.sessionId, transcriptPath: ps.path, ageMs, signal, ext: extractSession(partner, readEnds(ps.path, 64 * 1024, BUILD_TAIL)), git: g, maxChars: bc.maxChars });
   const id = newId(now);
+  let claimed = true;
   updateBatonState((s) => {
-    s.batons.push({ id, from: partner, to: agent, cwd: ncwd, fromSession: ps.sessionId, fromMtimeMs: ps.mtimeMs, signal, head: g.head, at: new Date(now).toISOString(), deliveredTo: key, returnAt: null, returnTo: null, returnDone: false });
+    // Re-check on the fresh state: another hook may have handed this over during the git calls.
+    if (s.seen[key]?.baton || s.batons.some((b) => b.fromSession === ps.sessionId && b.fromMtimeMs >= ps.mtimeMs)) { claimed = false; return; }
+    s.batons.push({ id, from: partner, to: agent, cwd: ncwd, fromSession: ps.sessionId, fromMtimeMs: ps.mtimeMs, signal, head: g.head, at: new Date(now).toISOString(), deliveredTo: key, returnAt: null, returnTo: null, returnTranscript: null, returnDone: false });
     s.seen[key] = { session: ps.sessionId, mtimeMs: ps.mtimeMs, baton: id };
   });
-  return text;
+  return claimed ? text : null;
 }
 
 /**

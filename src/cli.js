@@ -507,10 +507,11 @@ async function cmdShow(rest, flags) {
 }
 
 async function cmdBaton(rest, flags, cfg) {
-  const [who] = rest;
+  // `--from claude` reads naturally here ("baton from Claude"), so it names the source, not the caller.
+  const who = rest[0] || flags.from;
   if (who && !['claude', 'gemini'].includes(who)) throw new Error('Usage: tandem baton [claude|gemini] [--cwd dir] [--out file] [--dry-run] [--json]');
   // Run from inside an agent, the baton is the *other* agent's session (that agent's own is the current one).
-  const caller = inferCaller(flags);
+  const caller = inferCaller({});
   const from = who || (caller === 'claude' ? 'gemini' : caller === 'gemini' ? 'claude' : null);
   const maxChars = flags['max-chars'] !== undefined ? Number(flags['max-chars']) : undefined;
   if (maxChars !== undefined && !(Number.isInteger(maxChars) && maxChars >= 1000)) throw new Error('--max-chars takes a whole number >= 1000');

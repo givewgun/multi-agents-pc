@@ -1,14 +1,14 @@
 // Stop hooks: count the work the user does *directly* with an agent, so the ledger shows both
 // agents' real contribution (ADR 0011). Hooks must be fast and must never fail the agent: every
 // error is swallowed, and Antigravity always gets its required JSON decision.
-import { readFileSync, writeFileSync, renameSync, mkdirSync, existsSync, openSync, readSync, fstatSync, statSync, closeSync, copyFileSync } from 'node:fs';
+import { readFileSync, mkdirSync, existsSync, openSync, readSync, fstatSync, statSync, closeSync, copyFileSync } from 'node:fs';
 import path from 'node:path';
 import os from 'node:os';
 import { fileURLToPath } from 'node:url';
 import { tandemHome, loadConfig, DEFAULT_CONFIG, modeContext, modeState } from './config.js';
 import { makeRecord, appendRecord, claudeEquivalentUsd, readRecords } from './ledger.js';
 import { which, isShim } from './proc.js';
-import { batonForPrompt } from './baton.js';
+import { batonForPrompt, writeJsonAtomic } from './baton.js';
 
 const BIN = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'bin', 'tandem.js');
 const statePath = () => path.join(tandemHome(), 'hook-state.json');
@@ -19,13 +19,8 @@ function readState() {
   try { const s = JSON.parse(readFileSync(statePath(), 'utf8')); return isObj(s) ? s : {}; } catch { return {}; }
 }
 
-/** Atomic write (temp + rename): a torn file must never make every session look new. */
-function writeJsonAtomic(file, value) {
-  mkdirSync(path.dirname(file), { recursive: true });
-  const tmp = `${file}.${process.pid}.tmp`;
-  writeFileSync(tmp, JSON.stringify(value, null, 2) + '\n');
-  renameSync(tmp, file);
-}
+// Atomic write (temp + rename, with Windows EPERM/EBUSY retry) lives in baton.js: a torn
+// hook-state file must never make every session look new.
 
 /** Re-read the latest state, change one session, write back: concurrent hooks/sweeps don't clobber each other. */
 function saveSession(agent, sessionId, entry) {

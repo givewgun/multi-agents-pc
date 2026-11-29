@@ -554,3 +554,46 @@ describe('hooks: Gemini Stop end record', () => {
     assert.equal(st.gemini.unknown, undefined);
   });
 });
+
+describe('baton: review regressions (Gemini review 2026-11-29)', () => {
+  it('skips headless claude -p sessions (entrypoint sdk-cli) when finding the partner', () => {
+    clearBatonFiles();
+    const home = makeTempDir('home-sdk-');
+    const repo = makeTempDir('repo-sdk-');
+    const proj = claudeProjDir(home, repo);
+    const t0 = Date.now();
+    writeJsonl(path.join(proj, 'interactive.jsonl'), [{ type: 'user', entrypoint: 'claude-vscode', message: { content: 'hi' } }]);
+    writeJsonl(path.join(proj, 'headless.jsonl'), [{ type: 'user', entrypoint: 'sdk-cli', message: { content: '[tandem] Headless run' } }]);
+    fs.utimesSync(path.join(proj, 'interactive.jsonl'), new Date(t0 - 60_000), new Date(t0 - 60_000));
+    fs.utimesSync(path.join(proj, 'headless.jsonl'), new Date(t0 - 1000), new Date(t0 - 1000));
+    const s = findPartnerSession('claude', repo, { now: t0, hookState: {}, home });
+    assert.equal(s.sessionId, 'interactive');
+  });
+
+  it('keeps a prompt that starts with an injected system-reminder block', () => {
+    const lines = [JSON.stringify({ type: 'user', message: { content: '<system-reminder>ctx</system-reminder>\nfix the parser' } })];
+    const ext = extractSession('claude', { head: lines, tail: lines });
+    assert.equal(ext.firstPrompt, 'fix the parser');
+  });
+
+  it('return note without a git head does not print "git diff null"', () => {
+    const note = buildReturnNote({ baton: { at: '2026-11-29T00:00:00.000Z', head: null }, partner: 'gemini' });
+    assert.doesNotMatch(note, /null/);
+  });
+
+  it('Gemini gets the return note once per session (system messages persist)', async () => {
+    clearBatonFiles();
+    const home = makeTempDir('home-gret-');
+    const repo = makeTempDir('repo-gret-');
+    const t0 = Date.parse('2026-11-29T15:00:00.000Z');
+    const claudeFile = path.join(tmpDir, 'c-partner.jsonl');
+    writeJsonl(claudeFile, [{ type: 'assistant', timestamp: new Date(t0 + 30_000).toISOString(), message: { id: 'x', model: 'claude-sonnet', content: [{ type: 'text', text: 'did work' }] } }]);
+    fs.utimesSync(claudeFile, new Date(t0 + 30_000), new Date(t0 + 30_000));
+    fs.writeFileSync(path.join(tmpDir, 'hook-state.json'), JSON.stringify({ claude: { c1: { path: claudeFile, cwd: repo } } }));
+    fs.writeFileSync(batonStatePath(), JSON.stringify({ batons: [{ id: 'b1', from: 'gemini', to: 'claude', cwd: normCwd(repo), fromSession: 'g0', fromMtimeMs: t0 - 1000, head: null, at: new Date(t0).toISOString(), returnDone: false }], seen: {} }));
+    const p = { conversationId: 'g-back', cwd: repo, invocationNum: 1, transcriptPath: path.join(tmpDir, 'missing.jsonl') };
+    const first = await batonForPrompt('gemini', p, {}, { now: t0 + 60_000, home });
+    assert.match(first, /While you were out/);
+    assert.equal(await batonForPrompt('gemini', p, {}, { now: t0 + 70_000, home }), null);
+  });
+});
