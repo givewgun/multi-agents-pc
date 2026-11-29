@@ -597,3 +597,18 @@ describe('baton: review regressions (Gemini review 2026-11-29)', () => {
     assert.equal(await batonForPrompt('gemini', p, {}, { now: t0 + 70_000, home }), null);
   });
 });
+
+describe('baton: re-review regressions', () => {
+  it('detects a headless session whose first line is larger than the head read', async () => {
+    const { isHeadlessClaude } = await import('../src/baton.js');
+    const f = path.join(tmpDir, 'big-headless.jsonl');
+    writeJsonl(f, [
+      { type: 'user', message: { content: 'x'.repeat(40_000) }, entrypoint: 'sdk-cli' },
+      { type: 'assistant', message: { content: [{ type: 'text', text: 'ok' }] }, entrypoint: 'sdk-cli' },
+    ]);
+    assert.equal(isHeadlessClaude(f), true);
+    const g = path.join(tmpDir, 'interactive-big.jsonl');
+    writeJsonl(g, [{ type: 'user', message: { content: 'y'.repeat(40_000) }, entrypoint: 'claude-vscode' }]);
+    assert.equal(isHeadlessClaude(g), false);
+  });
+});

@@ -149,11 +149,18 @@ export function findPartnerSession(partner, cwd, { now = Date.now(), windowMs = 
 }
 
 /** Claude Code marks headless (`claude -p` / SDK) sessions with entrypoint "sdk-cli" on every entry. */
+// Raw bytes, not whole lines: a headless run's first line holds the whole prompt (a review diff can
+// be MBs), and the field sits after it, so a line-based head read would miss it. The tail always has it.
 export function isHeadlessClaude(file) {
+  let fd;
   try {
-    const { head } = readEnds(file, 16 * 1024, 0);
-    return head.some((l) => l.includes('"entrypoint":"sdk-cli"') || l.includes('"entrypoint": "sdk-cli"'));
-  } catch { return false; }
+    fd = openSync(file, 'r');
+    const { size } = fstatSync(fd);
+    const n = Math.min(size, 16 * 1024);
+    const chunk = (pos) => { const b = Buffer.alloc(n); const k = readSync(fd, b, 0, n, pos); return b.subarray(0, k).toString('utf8'); };
+    const re = /"entrypoint"\s*:\s*"sdk-cli"/;
+    return re.test(chunk(0)) || re.test(chunk(Math.max(0, size - n)));
+  } catch { return false; } finally { if (fd !== undefined) closeSync(fd); }
 }
 
 // Apps and hooks wrap extra context into user messages as <tag_name>…</tag_name> or <tag-name>…
@@ -357,7 +364,7 @@ export async function batonForPrompt(agent, p, cfg, { now = Date.now(), home = o
       if (ps) {
         const g = await gitFacts(cwd, ret.head);
         const ext = extractSession(partner, readEnds(ps.path, 64 * 1024, BUILD_TAIL));
-        updateBatonState((s) => { const b = s.batons.find((x) => x.id === ret.id); if (b) { b.returnAt ||= new Date(now).toISOString(); b.returnTo = key; b.returnTranscript = ownTranscript || null; } });
+        updateBatonState((s) => { const b = s.batons.find((x) => x.id === ret.id); if (b) { if (!b.returnAt || b.returnTo !== key) b.returnAt = new Date(now).toISOString(); b.returnTo = key; b.returnTranscript = ownTranscript || null; } });
         return buildReturnNote({ baton: ret, partner, partnerSession: ps, ext, git: g, maxChars: bc.maxChars });
       }
     }
